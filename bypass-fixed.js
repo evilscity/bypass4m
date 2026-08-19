@@ -1,7 +1,11 @@
-// Bypass Link4m - FIXED version (thay cho file Code cũ trên GitHub)
-// Nguyên nhân lỗi cũ: form dựng lại thiếu input ẩn `code`.
-// Link4m's server cần cả alias + code + g-recaptcha-response ở /links/check-captcha.
-// Bản này khớp với createDefaultRecaptcha() của chính link4m (xem /assets/v20/js/Default/Links/view.js).
+// Bypass Link4m - FIXED v2
+// Vấn đề v1: dựng lại form bằng data-code CŨ trên trang -> server /links/check-captcha
+// từ chối. Trong luồng chính, link4m lấy `code` MỚI từ response của
+// /api/campaign/get-advertise (field "form") và nhét vào #captcha-html-wrapper.
+// Bản này:
+//  1. Nếu link4m ĐÃ đổ form (#main-form) vào wrapper -> giữ nguyên, chỉ bỏ quảng cáo/loader.
+//  2. Nếu chưa có form -> tự dựng form KHỚP server, ưu tiên lấy `code` mới từ input
+//     có sẵn, fallback data-code; tự chọn reCAPTCHA/hCaptcha theo trang.
 (function () {
     'use strict';
 
@@ -12,17 +16,30 @@
             return;
         }
 
+        // Bỏ quảng cáo + loader (phần "bypass" thật sự)
+        $('#advertise-html-wrapper').remove();
+        wrapper.find('.loader').remove();
+
+        // link4m đã có form sẵn -> để nguyên (form đó đúng với server)
+        if (wrapper.find('#main-form').length) {
+            return;
+        }
+
+        // Chưa có form -> dựng form tương thích
         var alias = wrapper.data('alias') || '';
-        var code = wrapper.data('code') || '';
+        // Ưu tiên code MỚI từ input có sẵn (nếu có), fallback data-code ban đầu
+        var code = wrapper.find('input[name="code"]').val() || wrapper.data('code') || '';
+        var useHcaptcha = wrapper.find('#hcaptcha').length > 0
+            && typeof hcaptcha !== 'undefined'
+            && typeof hcaptcha_key !== 'undefined';
 
         var form = $('<form>', { id: 'main-form', method: 'post' });
 
-        var recaptchaDiv = $('<div>', {
-            id: 'recaptcha',
-            class: 'g-recaptcha',
-            'data-callback': 'recaptcha_callback'
-        });
-        form.append(recaptchaDiv);
+        if (useHcaptcha) {
+            form.append($('<div>', { id: 'hcaptcha', class: 'h-captcha', 'data-callback': 'recaptcha_callback' }));
+        } else {
+            form.append($('<div>', { id: 'recaptcha', class: 'g-recaptcha', 'data-callback': 'recaptcha_callback' }));
+        }
         form.append($('<input>', { type: 'hidden', id: 'alias', name: 'alias' }).val(alias));
         form.append($('<input>', { type: 'hidden', id: 'code', name: 'code' }).val(code));
         form.append(
@@ -32,15 +49,23 @@
             )
         );
 
-        wrapper.empty().append(form);
-        $('#advertise-html-wrapper').remove();
+        wrapper.append(form);
 
         function render() {
-            if (typeof grecaptcha !== 'undefined' && typeof recaptcha_key !== 'undefined') {
-                var id = grecaptcha.render('recaptcha', { sitekey: recaptcha_key });
-                recaptchaDiv.data('recaptcha-id', id);
+            if (useHcaptcha) {
+                if (typeof hcaptcha !== 'undefined' && typeof hcaptcha_key !== 'undefined') {
+                    var hc = hcaptcha.render('hcaptcha', { sitekey: hcaptcha_key });
+                    wrapper.find('#hcaptcha').data('captcha-id', hc);
+                } else {
+                    setTimeout(render, 1000);
+                }
             } else {
-                setTimeout(render, 1000);
+                if (typeof grecaptcha !== 'undefined' && typeof recaptcha_key !== 'undefined') {
+                    var id = grecaptcha.render('recaptcha', { sitekey: recaptcha_key });
+                    wrapper.find('#recaptcha').data('recaptcha-id', id);
+                } else {
+                    setTimeout(render, 1000);
+                }
             }
         }
         render();
